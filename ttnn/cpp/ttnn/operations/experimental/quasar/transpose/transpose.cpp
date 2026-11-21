@@ -13,6 +13,7 @@
 #include "ttnn/operations/data_movement/permute/permute.hpp"
 
 #include <tt-metalium/discovery/hal.hpp>
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
 
 #include <algorithm>
 #include <array>
@@ -118,7 +119,7 @@ inline Tensor permute_with_subaligned_output(
     } else if (output_mem_config.has_value() ? output_mem_config->is_sharded() : a.is_sharded()) {
         // Same effective config permute hands prim::permute for a default, specless or ND output.
         const auto effective_mc = output_mem_config.value_or(
-            input_mc.created_with_nd_shard_spec() ? MemoryConfig(input_mc.buffer_type(), input_mc.nd_shard_spec())
+            input_mc.created_with_nd_shard_spec() ? tt::tt_metal::with_nd_shard_spec(input_mc, *input_mc.nd_shard_spec())
                                                   : MemoryConfig(input_mc.memory_layout(), input_mc.buffer_type()));
         ttsl::SmallVector<uint32_t> prim_dims(dims.begin(), dims.end());
         normalized_mc = ttnn::operations::data_movement::PermuteDeviceOperation::compute_output_specs(

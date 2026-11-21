@@ -96,6 +96,12 @@ std::ostream& operator<<(std::ostream& os, const MemoryConfig& config);
 bool operator==(const MemoryConfig& config_a, const MemoryConfig& config_b);
 bool operator!=(const MemoryConfig& config_a, const MemoryConfig& config_b);
 
+/// Returns a config with `nd_shard_spec`, and the buffer type and allocation flags of `source`. Use it instead of
+/// building a config from the buffer type alone, which drops the flags. A `source` with per_core_allocation is
+/// rejected: an NdShardSpec doesn't support it. Rejected rather than dropped: dropping it would silently change
+/// allocator semantics.
+MemoryConfig with_nd_shard_spec(const MemoryConfig& source, NdShardSpec nd_shard_spec);
+
 }  // namespace tt::tt_metal
 
 template <>

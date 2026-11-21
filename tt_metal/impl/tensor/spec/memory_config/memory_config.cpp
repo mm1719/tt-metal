@@ -161,6 +161,17 @@ bool operator==(const MemoryConfig& config_a, const MemoryConfig& config_b) {
 
 bool operator!=(const MemoryConfig& config_a, const MemoryConfig& config_b) { return not(config_a == config_b); }
 
+MemoryConfig with_nd_shard_spec(const MemoryConfig& source, NdShardSpec nd_shard_spec) {
+    TT_FATAL(
+        !experimental::per_core_allocation::is_per_core_allocation(source),
+        "per_core_allocation is not supported with an NdShardSpec, but the source config uses it");
+    MemoryConfig config(source.buffer_type(), std::move(nd_shard_spec));
+    if (experimental::range_lockstep_allocation::is_range_lockstep_allocation(source)) {
+        experimental::range_lockstep_allocation::set_range_lockstep_allocation(config, true);
+    }
+    return config;
+}
+
 std::ostream& operator<<(std::ostream& os, const MemoryConfig& config) {
     ttsl::reflection::operator<<(os, config);
     return os;

@@ -11,6 +11,7 @@
 #include <variant>
 
 #include <tt-logger/tt-logger.hpp>
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
 
 #include "ttnn/tensor/types.hpp"
 #include "ttnn/types.hpp"
@@ -115,7 +116,7 @@ PermuteDeviceOperation::spec_return_value_t PermuteDeviceOperation::compute_outp
             tt::tt_metal::TensorLayout(
                 input_tensor.dtype(),
                 tt::tt_metal::PageConfig(input_tensor.layout()),
-                MemoryConfig(output_mem_config.buffer_type(), nd_spec)));
+                tt::tt_metal::with_nd_shard_spec(output_mem_config, nd_spec)));
     }
 
     // Derive shard_spec when sharded output lacks one.

@@ -14,6 +14,7 @@
 #include "ttnn/operation.hpp"
 #include "ttnn/operations/copy/typecast/typecast.hpp"
 #include <tt-metalium/memory/tensor/tensor_types.hpp>
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
 
 namespace ttnn::operations::data_movement::detail {
 
@@ -99,7 +100,7 @@ ttnn::Tensor permute_impl(
             const auto& input_memory_config = a.memory_config();
             auto effective_config = output_mem_config.value_or(
                 input_memory_config.created_with_nd_shard_spec()
-                    ? MemoryConfig(input_memory_config.buffer_type(), input_memory_config.nd_shard_spec())
+                    ? tt::tt_metal::with_nd_shard_spec(input_memory_config, *input_memory_config.nd_shard_spec())
                     : MemoryConfig(input_memory_config.memory_layout(), input_memory_config.buffer_type()));
             return ttnn::prim::permute(a, dims, effective_config, std::nullopt, pad_value);
         }
@@ -159,7 +160,7 @@ ttnn::Tensor permute_impl(
             const auto& input_memory_config = a.memory_config();
             auto effective_config = output_mem_config.value_or(
                 input_memory_config.created_with_nd_shard_spec()
-                    ? MemoryConfig(input_memory_config.buffer_type(), input_memory_config.nd_shard_spec())
+                    ? tt::tt_metal::with_nd_shard_spec(input_memory_config, *input_memory_config.nd_shard_spec())
                     : MemoryConfig(input_memory_config.memory_layout(), input_memory_config.buffer_type()));
             output = ttnn::prim::permute(formatted_input_tensor, dims, effective_config, std::nullopt, pad_value);
         }

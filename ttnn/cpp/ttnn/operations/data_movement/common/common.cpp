@@ -21,6 +21,7 @@
 #include <tt-metalium/data_formats/bfloat16.hpp>
 #include <tt-metalium/utils/math.hpp>
 #include <tt-metalium/data_formats/tile_constants.hpp>
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
 #include <tt-metalium/experimental/per_core_allocation/memory_config.hpp>
 #include <tt-metalium/experimental/range_lockstep_allocation/memory_config.hpp>
 
@@ -124,7 +125,7 @@ tt::tt_metal::MemoryConfig derive_nd_shard_spec_for_reshaped_output(
         new_shard[rank - 1] = std::min(((new_shard[rank - 1] + tw - 1) / tw) * tw, out_padded_shape[rank - 1]);
         new_shard[rank - 2] = std::min(((new_shard[rank - 2] + th - 1) / th) * th, out_padded_shape[rank - 2]);
     }
-    return tt::tt_metal::MemoryConfig{src_cfg.buffer_type(), src_nd.with_shard_shape(ttnn::Shape(new_shard))};
+    return tt::tt_metal::with_nd_shard_spec(src_cfg, src_nd.with_shard_shape(ttnn::Shape(new_shard)));
 }
 
 ttnn::Shape squeeze_shape_to_ND(const ttnn::Shape& shape, const uint32_t n) {
