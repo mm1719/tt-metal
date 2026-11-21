@@ -10,6 +10,10 @@
 #include <tt-metalium/memory/buffer/buffer_types.hpp>
 #include <tt-metalium/vocabulary/core_coord.hpp>
 #include <tt-metalium/vocabulary/shape.hpp>
+#include <tt-metalium/memory/tensor/spec/layout/page_config.hpp>
+#include <tt-metalium/memory/tensor/spec/layout/tensor_layout.hpp>
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
+#include <tt-metalium/memory/tensor/spec/tensor_spec.hpp>
 #include "gtest/gtest.h"
 #include <tt_stl/reflection.hpp>
 #include "ttnn/operations/eltwise/unary/common/unary_op_types.hpp"
@@ -75,6 +79,18 @@ TEST(TEST_JSON_CONVERSION, NdShardSpecConfigRoundTrips) {
     const MemoryConfig b(BufferType::L1, NdShardSpec(Shape({64, 32}), grid, ShardOrientation::ROW_MAJOR));
     EXPECT_NE(ttsl::json::to_json(a).dump(), ttsl::json::to_json(b).dump());
     EXPECT_EQ(ttsl::json::from_json<MemoryConfig>(ttsl::json::to_json(a)), a);
+}
+
+// A tensor created from an nd_shard_spec derives a 2D layout and shard spec, which the JSON doesn't keep. Reading it
+// back gives the config the tensor was created from, which compares equal.
+TEST(TEST_JSON_CONVERSION, NdShardSpecConfigFromTensorRoundTrips) {
+    using namespace tt::tt_metal;
+    const CoreRangeSet grid(CoreRange({0, 0}, {3, 0}));
+    const MemoryConfig requested(BufferType::L1, NdShardSpec(Shape({32, 32}), grid, ShardOrientation::ROW_MAJOR));
+    const TensorSpec spec(Shape({128, 32}), TensorLayout(DataType::BFLOAT16, PageConfig(Layout::TILE), requested));
+    const MemoryConfig& from_tensor = spec.memory_config();
+    ASSERT_EQ(from_tensor.memory_layout(), TensorMemoryLayout::HEIGHT_SHARDED);
+    EXPECT_EQ(ttsl::json::from_json<MemoryConfig>(ttsl::json::to_json(from_tensor)), from_tensor);
 }
 
 // The JSON is a persisted cache key, as in model weight caches, so its bytes must not change.
