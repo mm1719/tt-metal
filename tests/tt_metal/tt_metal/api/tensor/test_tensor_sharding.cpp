@@ -421,3 +421,9 @@ TEST_F(MemoryConfigEqualityTest, ShardedTensorSpecKeepsRangeLockstep) {
     EXPECT_EQ(resharded.memory_config().nd_shard_spec(), nd_shard_spec_b_);
     EXPECT_TRUE(experimental::range_lockstep_allocation::is_range_lockstep_allocation(resharded.memory_config()));
 }
+
+TEST_F(MemoryConfigEqualityTest, InterleavedRejectsShardSpec) {
+    EXPECT_ANY_THROW(MemoryConfig(TensorMemoryLayout::INTERLEAVED, BufferType::L1, shard_spec_a_));
+    EXPECT_NO_THROW(MemoryConfig(TensorMemoryLayout::INTERLEAVED, BufferType::L1));
+    EXPECT_NO_THROW(MemoryConfig(TensorMemoryLayout::HEIGHT_SHARDED, BufferType::L1, shard_spec_a_));
+}

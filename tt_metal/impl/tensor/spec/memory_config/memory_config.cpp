@@ -18,7 +18,13 @@ MemoryConfig::MemoryConfig() : impl_(std::make_unique<MemoryConfigImpl>()) {}
 MemoryConfig::MemoryConfig(
     TensorMemoryLayout memory_layout, BufferType buffer_type, std::optional<ShardSpec> shard_spec) :
     impl_(std::make_unique<MemoryConfigImpl>(
-        memory_layout, buffer_type, std::move(shard_spec), std::nullopt, /*created_with_nd_shard_spec=*/false)) {}
+        memory_layout, buffer_type, std::move(shard_spec), std::nullopt, /*created_with_nd_shard_spec=*/false)) {
+    // Allocation (TensorSpec::compute_buffer_sharding_args) ignores the shard spec of an INTERLEAVED config, so
+    // accepting one would silently drop it.
+    TT_FATAL(
+        memory_layout != TensorMemoryLayout::INTERLEAVED || !impl().shard_spec_.has_value(),
+        "An INTERLEAVED MemoryConfig can't have a shard_spec; use a sharded memory_layout to shard the tensor");
+}
 
 MemoryConfig::MemoryConfig(BufferType buffer_type, std::optional<NdShardSpec> nd_shard_spec) {
     const bool created_with_nd_shard_spec = nd_shard_spec.has_value();
