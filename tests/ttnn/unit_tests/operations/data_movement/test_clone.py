@@ -662,26 +662,36 @@ def test_clone_docstring_supported_inputs(dtype, layout, input_buffer_type, outp
     [
         (ttnn.bfloat16, ttnn.float32),
         (ttnn.float32, ttnn.bfloat16),
+        (ttnn.bfloat8_b, ttnn.float32),
+        (ttnn.bfloat4_b, ttnn.bfloat16),
         (ttnn.int32, ttnn.uint32),
         (ttnn.uint32, ttnn.int32),
+        (ttnn.uint8, ttnn.int32),
+        (ttnn.uint8, ttnn.uint32),
     ],
 )
 def test_clone_docstring_dtype_conversion(input_dtype, output_dtype, device):
-    """A TILE input converts between two float dtypes, or between INT32 and UINT32, as the ttnn.clone docstring
-    allows. Float values are exact in BFLOAT16, and integer values fit both INT32 and UINT32. The docstring says a
-    float conversion turns NaN into infinity and -0.0 into 0.0, so floats leave out NaN and zeros compare by value."""
-    is_float = input_dtype in (ttnn.bfloat16, ttnn.float32)
-    if is_float:
+    """A TILE input converts between two float dtypes, or between the integer dtypes the ttnn.clone docstring
+    allows. Float values are exact in the output dtype. Integer inputs cover their whole range: the docstring says
+    INT32 and UINT32 conversions keep the 32 bits, so values outside the output's range wrap modulo 2**32. The
+    docstring also says a float conversion turns NaN into infinity and -0.0 into 0.0, so floats leave out NaN and
+    zeros compare by value."""
+    is_float = input_dtype in (ttnn.bfloat16, ttnn.float32, ttnn.bfloat8_b, ttnn.bfloat4_b)
+    if input_dtype in (ttnn.bfloat16, ttnn.float32):
         x = full_range_input((2, 30, 40), ttnn.bfloat16, nan=False).to(torch.float32)
     else:
-        x = torch.randint(0, 2**31, (2, 30, 40), dtype=torch.int64)
-        x = x.to(torch.int32 if input_dtype == ttnn.int32 else torch.uint32)
+        x = full_range_input((2, 30, 40), input_dtype)
     input_tensor = ttnn.from_torch(x, dtype=input_dtype, layout=ttnn.TILE_LAYOUT, device=device)
+    expected = ttnn.to_torch(input_tensor)
+    if not is_float:
+        expected = expected.to(torch.int64) & 0xFFFFFFFF
+        if output_dtype == ttnn.int32:
+            expected = torch.where(expected >= 2**31, expected - 2**32, expected)
 
     output = ttnn.clone(input_tensor, dtype=output_dtype)
 
     assert output.dtype == output_dtype
-    assert_exact(ttnn.to_torch(input_tensor), ttnn.to_torch(output), signed_zeros=not is_float)
+    assert_exact(expected, ttnn.to_torch(output), signed_zeros=not is_float)
 
 
 def test_clone_rejects_row_major_dtype_conversion(device, expect_error):
