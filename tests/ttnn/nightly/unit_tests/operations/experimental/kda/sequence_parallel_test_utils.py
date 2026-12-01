@@ -5,7 +5,7 @@
 import torch
 
 import ttnn
-from tests.ttnn.unit_tests.operations.experimental.kda.kda_test_utils import assert_bit_identical
+from tests.ttnn.nightly.unit_tests.operations.experimental.kda.kda_test_utils import assert_bit_identical
 
 
 def device_shards(tensor: ttnn.Tensor) -> list[torch.Tensor]:

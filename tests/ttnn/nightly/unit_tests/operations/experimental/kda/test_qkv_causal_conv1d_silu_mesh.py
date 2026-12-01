@@ -10,7 +10,7 @@ import torch
 
 import ttnn
 from tt_py_test_utils_common.utility_functions import run_for_blackhole
-from tests.ttnn.unit_tests.operations.experimental.kda.kda_test_utils import (
+from tests.ttnn.nightly.unit_tests.operations.experimental.kda.kda_test_utils import (
     assert_accurate,
     encode_tail,
     make_actual_start,
