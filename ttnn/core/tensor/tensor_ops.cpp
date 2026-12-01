@@ -438,6 +438,14 @@ Tensor view_device(const Tensor& input_tensor, const Shape& new_logical_shape, c
             shard_spec.shape[0] = shard_volume / shard_spec.shape[1];
             output_memory_config =
                 MemoryConfig{input_memory_config.memory_layout(), input_memory_config.buffer_type(), shard_spec};
+            // The 3-arg ctor drops the allocation flags, which change allocator semantics: carry them over.
+            if (tt::tt_metal::experimental::per_core_allocation::is_per_core_allocation(input_memory_config)) {
+                tt::tt_metal::experimental::per_core_allocation::set_per_core_allocation(output_memory_config, true);
+            } else if (tt::tt_metal::experimental::range_lockstep_allocation::is_range_lockstep_allocation(
+                           input_memory_config)) {
+                tt::tt_metal::experimental::range_lockstep_allocation::set_range_lockstep_allocation(
+                    output_memory_config, true);
+            }
         } else if (
             input_memory_config.created_with_nd_shard_spec() && input_memory_config.shard_spec().has_value() &&
             input_memory_config.nd_shard_spec().has_value() && new_padded_shape != input_tensor.padded_shape()) {

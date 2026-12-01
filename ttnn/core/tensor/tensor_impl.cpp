@@ -29,6 +29,9 @@
 #include "tt-metalium/vocabulary/mesh_coord.hpp"
 #include "tt-metalium/mesh/mesh_device.hpp"
 #include "tt-metalium/execution/mesh_command_queue.hpp"
+#include <tt-metalium/memory/tensor/spec/memory_config/memory_config.hpp>
+#include <tt-metalium/experimental/per_core_allocation/memory_config.hpp>
+#include <tt-metalium/experimental/range_lockstep_allocation/memory_config.hpp>
 #include <tt-metalium/data_formats/bfloat4.hpp>
 #include <tt-metalium/data_formats/bfloat8.hpp>
 #include <tt-metalium/data_formats/float8.hpp>
@@ -448,6 +451,14 @@ tt::tt_metal::HostTensor view(
             shard_spec.shape[0] = shard_volume / shard_spec.shape[1];
             output_memory_config =
                 MemoryConfig{input_memory_config.memory_layout(), input_memory_config.buffer_type(), shard_spec};
+            // The 3-arg ctor drops the allocation flags, which change allocator semantics: carry them over.
+            if (tt::tt_metal::experimental::per_core_allocation::is_per_core_allocation(input_memory_config)) {
+                tt::tt_metal::experimental::per_core_allocation::set_per_core_allocation(output_memory_config, true);
+            } else if (tt::tt_metal::experimental::range_lockstep_allocation::is_range_lockstep_allocation(
+                           input_memory_config)) {
+                tt::tt_metal::experimental::range_lockstep_allocation::set_range_lockstep_allocation(
+                    output_memory_config, true);
+            }
         }
     }
 
