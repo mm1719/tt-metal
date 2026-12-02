@@ -330,6 +330,7 @@ __attribute__((noinline)) bool is_packer_to_L1_conversion_supported(const DataFo
 // The block packs' state in one word, so set_packer_strides resets it with one store: byte 0 last output + 1 (with
 // LLK_PACK_STATE_W if it took W), byte 1 reconfigured, bytes 2-3 the channel-1 W stride; unread, its stores drop.
 [[maybe_unused]] alignas(4) static std::uint8_t pack_state[4] = {0, 0, 0, 0};
+constexpr std::uint8_t LLK_PACK_STATE_FU_OPEN = 0xff;
 inline std::uint32_t pack_ch1_w_stride()
 {
     std::uint16_t stride;
@@ -441,6 +442,20 @@ inline std::uint32_t llk_pack_context()
         return (half & 0xff) != 0 ? 1 + sfpu : 0;
     }
 }
+
+// W offset state: base and stride last programmed, and the tile the next block starts at; anything that writes
+// L1_Dest_addr or the channel-1 W stride makes it stale (LLK_PACK_W_INVALIDATE).
+[[maybe_unused]] static bool pack_w_valid               = false;
+#define LLK_PACK_W_INVALIDATE() (pack_w_valid = false)
+#define LLK_PACK_FAST_UNTILIZE_MARK_OPEN() (pack_state[0] = LLK_PACK_STATE_FU_OPEN)
+#define LLK_PACK_FAST_UNTILIZE_OPEN() (pack_state[0] == LLK_PACK_STATE_FU_OPEN)
+
+// Set by the fast untilize init, forgotten by set_packer_strides; the block packs close an open one first. Only
+// llk_pack_fast_untilize.h sets pack_fast_untilize_linked, so other kernels compile no close.
+template <DstSync>
+inline constexpr bool pack_fast_untilize_linked = false;
+[[maybe_unused]] static bool pack_fast_untilize_seen         = false;
+[[maybe_unused]] static std::uint32_t pack_fast_untilize_src = 0;
 
 template <PackMode pack_mode = PackMode::Default>
 inline void set_packer_strides(const std::uint32_t pack_src_format, const std::uint32_t tile_c_dim)
