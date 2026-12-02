@@ -558,8 +558,11 @@ def _read_sliding_tail_from_bounded_ring(
         for part in parts:
             if part is not run:
                 part.deallocate(True)
-        tail = ttnn.slice(run, [0, 0, first_row, 0], [1, cache_kv, first_row + take, cache_hd])
-        if tail is not run:
+        # A full-range slice returns the run's own storage, so free the run only after a real crop.
+        if first_row == 0 and take == int(run.shape[-2]):
+            tail = run
+        else:
+            tail = ttnn.slice(run, [0, 0, first_row, 0], [1, cache_kv, first_row + take, cache_hd])
             run.deallocate(True)
         if out_dtype is not None and tail.dtype != out_dtype:
             cast = ttnn.typecast(tail, out_dtype)
