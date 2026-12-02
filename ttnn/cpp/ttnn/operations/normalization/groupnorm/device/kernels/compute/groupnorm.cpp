@@ -208,6 +208,13 @@ void kernel_main() {
     constexpr std::uint32_t dfb_ex_global_id = tt::CBIndex::c_15;
     constexpr std::uint32_t dfb_ex2_global_id = tt::CBIndex::c_14;
     constexpr std::uint32_t dfb_ex2pe_id = tt::CBIndex::c_27;
+    // Must match kGroupNormMeanOutCb / kGroupNormRstdOutCb in groupnorm_program_utils.hpp.
+#ifdef MEAN_OUT
+    constexpr std::uint32_t dfb_mean_out_id = tt::CBIndex::c_18;
+#endif
+#ifdef RSTD_OUT
+    constexpr std::uint32_t dfb_rstd_out_id = tt::CBIndex::c_12;
+#endif
 
     // interm cbs reuse
     constexpr std::uint32_t dfb_fusion_id = dfb_xmm_id;
@@ -263,6 +270,12 @@ void kernel_main() {
     DataflowBuffer dfb_ex2_global(dfb_ex2_global_id);
     DataflowBuffer dfb_ex2pe(dfb_ex2pe_id);
     DataflowBuffer dfb_ex_global(dfb_ex_global_id);
+#ifdef MEAN_OUT
+    DataflowBuffer dfb_mean_out(dfb_mean_out_id);
+#endif
+#ifdef RSTD_OUT
+    DataflowBuffer dfb_rstd_out(dfb_rstd_out_id);
+#endif
     const DataflowBuffer dfb_ex_partial(dfb_ex_partial_id);
     DataflowBuffer dfb_gamma(dfb_gamma_id);
 #ifdef TILIZE_IN
@@ -1029,6 +1042,31 @@ void kernel_main() {
                     index_g_offset += block_w_minus_two;
                 }
             }
+            // Hand this group's mean and rstd to the writer, which stores them in the mean/rstd outputs.
+#ifdef MEAN_OUT
+            ckl::eltwise_chain(
+                ckl::IterationShape::one_tile(),
+                ckl::CopyTile<ckl::input(
+                    dfb_ex_global_id, ckl::WaitPolicy::None, ckl::PopPolicy::None, ckl::DataFormatReconfig::Enabled)>{
+                    dfb_ex_global},
+                ckl::PackTile<ckl::output(
+                    dfb_mean_out_id,
+                    ckl::ReservePolicy::PerTile,
+                    ckl::PushPolicy::PerTile,
+                    ckl::DataFormatReconfig::Enabled)>{dfb_mean_out});
+#endif
+#ifdef RSTD_OUT
+            ckl::eltwise_chain(
+                ckl::IterationShape::one_tile(),
+                ckl::CopyTile<ckl::input(
+                    dfb_ex2pe_id, ckl::WaitPolicy::None, ckl::PopPolicy::None, ckl::DataFormatReconfig::Enabled)>{
+                    dfb_ex2pe},
+                ckl::PackTile<ckl::output(
+                    dfb_rstd_out_id,
+                    ckl::ReservePolicy::PerTile,
+                    ckl::PushPolicy::PerTile,
+                    ckl::DataFormatReconfig::Enabled)>{dfb_rstd_out});
+#endif
             dfb_ex_global.pop_front(1);
             dfb_ex2pe.pop_front(1);
             dfb_input_mask.pop_front(mask_tiles_per_group);

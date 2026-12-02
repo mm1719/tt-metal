@@ -213,6 +213,40 @@ void GroupNormDeviceOperation::validate_on_program_cache_miss(
             "(use_welford=false).");
     }
 
+    for (const auto* stat : {&tensor_args.mean, &tensor_args.rstd}) {
+        if (!stat->has_value()) {
+            continue;
+        }
+        const auto& t = stat->value();
+        const bool tile_reduction_interleaved = !a.is_sharded() && !args.use_welford;
+        TT_FATAL(
+            tile_reduction_interleaved,
+            "group_norm mean/rstd outputs are supported only for interleaved input with use_welford=False");
+        const bool on_input_device =
+            t.storage_type() == StorageType::DEVICE && t.is_allocated() && t.device() == a.device();
+        TT_FATAL(on_input_device, "group_norm mean/rstd must be allocated on the input's device");
+        const bool is_32x32_tile = t.layout() == Layout::TILE &&
+                                   t.tensor_spec().tile().get_height() == tt::constants::TILE_HEIGHT &&
+                                   t.tensor_spec().tile().get_width() == tt::constants::TILE_WIDTH;
+        TT_FATAL(
+            is_32x32_tile && !t.is_sharded(),
+            "group_norm mean/rstd must be interleaved 32x32 TILE tensors, got layout={} memory_layout={}",
+            t.layout(),
+            t.memory_config().memory_layout());
+        // The kernel writes the packed statistic as-is, so its format must be the input's.
+        TT_FATAL(
+            t.dtype() == a.dtype(),
+            "group_norm mean/rstd dtype ({}) must match the input dtype ({})",
+            t.dtype(),
+            a.dtype());
+        const ttnn::Shape expected({1, 1, a.logical_shape()[0], args.num_groups});
+        TT_FATAL(
+            t.logical_shape() == expected,
+            "group_norm mean/rstd shape must be {}, got {}",
+            expected,
+            t.logical_shape());
+    }
+
     if (a.is_sharded()) {
         const auto& shard_spec = a.shard_spec().value();
         const auto bbox = shard_spec.grid.bounding_box();
@@ -518,7 +552,9 @@ Tensor group_norm(
     std::optional<Tensor> beta,
     std::optional<Tensor> input_mask,
     std::optional<Tensor> negative_mask,
-    bool synthesize_negative_mask) {
+    bool synthesize_negative_mask,
+    std::optional<Tensor> mean,
+    std::optional<Tensor> rstd) {
     if (negative_mask.has_value()) {
         TT_FATAL(
             negative_mask.value().storage_type() == StorageType::DEVICE,
@@ -546,7 +582,9 @@ Tensor group_norm(
         .gamma = std::move(gamma),
         .beta = std::move(beta),
         .input_mask = std::move(input_mask),
-        .negative_mask = std::move(negative_mask)};
+        .negative_mask = std::move(negative_mask),
+        .mean = std::move(mean),
+        .rstd = std::move(rstd)};
 
     return ttnn::device_operation::launch<OperationType>(operation_attributes, tensor_args);
 }

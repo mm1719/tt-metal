@@ -46,6 +46,8 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
     const auto& gamma = tensor_args.gamma;
     const auto& beta = tensor_args.beta;
     const auto& input_mask = tensor_args.input_mask;
+    const auto& mean = tensor_args.mean;
+    const auto& rstd = tensor_args.rstd;
     auto& output = tensor_return_value;
 
     const uint32_t tile_height = a.tensor_spec().tile().get_height();
@@ -654,6 +656,7 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
         .append_to(writer_mcast_sender_compile_time_args_group_1);
     tt::tt_metal::TensorAccessorArgs(input_mask.has_value() ? input_mask.value().buffer() : nullptr)
         .append_to(writer_mcast_sender_compile_time_args_group_1);
+    append_group_norm_mean_rstd_accessor_args(writer_mcast_sender_compile_time_args_group_1, mean, rstd);
 
     std::string writer_kernel =
         (use_welford ? "ttnn/cpp/ttnn/operations/normalization/groupnorm/device/kernels/dataflow/"
@@ -672,6 +675,7 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
     if (synth_mask) {
         writer_defines["MASK_SYNTHESIZE"] = "1";
     }
+    add_group_norm_mean_rstd_defines(writer_defines, mean, rstd);
 
     KernelDescriptor writer_desc;
     writer_desc.kernel_source = writer_kernel;
@@ -698,6 +702,7 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
     if (untilize_out) {
         eltwise_binary_defines["UNTILIZE_OUT"] = "1";
     }
+    add_group_norm_mean_rstd_defines(eltwise_binary_defines, mean, rstd);
 
     std::vector<uint32_t> mcast_sender_compute_compile_time_args_group_1 = {};
     std::unordered_map<std::string, uint32_t> mcast_sender_compute_named_compile_time_args = {
@@ -1222,6 +1227,7 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
             .page_size = single_tile_size});
     }
     desc.cbs.push_back(std::move(ex2pe_desc));
+    add_group_norm_mean_rstd_cbs(desc, all_cores, cb_data_format, single_tile_size, mean, rstd);
 
     // Runtime Args
     uint32_t eps_u = std::bit_cast<uint32_t>(eps);
@@ -1381,6 +1387,16 @@ tt::tt_metal::ProgramDescriptor GroupNormDeviceOperation::GroupNormMcastProgramF
         writer_mcast_sender_args.push_back(
             synth_mask ? (owns_pad_tile ? pad.rows_in_last_tile : tile_height)
                        : (input_mask_tile_start_id + (owns_pad_tile ? mask_set_tiles : 0)));
+        append_group_norm_mean_rstd_writer_args(
+            writer_mcast_sender_args,
+            mean,
+            rstd,
+            out_tile_start_id,
+            Wt,
+            a.padded_shape()[1] * a.padded_shape()[2] / tile_height,
+            num_groups,
+            num_channels_per_group,
+            tile_width);
         writer_desc.emplace_runtime_args(core, writer_mcast_sender_args);
     }
 
