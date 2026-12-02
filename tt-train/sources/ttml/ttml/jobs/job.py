@@ -18,7 +18,8 @@ It holds no training loop: SFT runs ``ttml.trainers.SFTTrainer``. The job owns w
 
 Checkpoints go to ``<output_dir>/ckpt-step-<N>``: a PEFT adapter (``adapter_config.json`` +
 ``adapter_model.safetensors``) for a LoRA run, a HuggingFace model directory otherwise, a ``trainer_state.json`` with
-the step's train and validation loss, and, with ``resume_state``, the dcp state the run resumes from.
+the step's train and validation loss, a ``dataset_metadata.json`` naming the prompt template the data was rendered
+with (when the data has one), and, with ``resume_state``, the dcp state the run resumes from.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 STATE_DIR = "state"
 TRAINER_STATE = "trainer_state.json"
+DATASET_METADATA = "dataset_metadata.json"
 
 
 class JobCallback(TrainerCallback):
@@ -146,6 +148,7 @@ class TrainingJob:
         self.total_steps: Optional[int] = None
         self.steps_per_epoch: Optional[int] = None
         self._model_dir: Optional[str] = None
+        self._provider: Any = None
         self._mesh_open = False
         self._trained = False
         self._state = _RunState()
@@ -209,6 +212,7 @@ class TrainingJob:
         check_hf(model_dir, max_sequence_length=max_len, tp_strategy=tp_strategy, lora=hf_lora)
         self.tokenizer = _tokenizer(model_dir)
         provider = self._dataset or build_provider(config.data.provider, config.data.options, self.tokenizer, max_len)
+        self._provider = provider
         train_examples, val_examples = provider.train_examples(), provider.validation_examples()
         data, run = config.data, config.run
         batches = len(train_examples) // data.batch_size
@@ -346,6 +350,10 @@ class TrainingJob:
             "tt_metal_version": tt_metal_version(),
         }
         (directory / TRAINER_STATE).write_text(json.dumps(state, indent=2) + "\n")
+        # The template the data was rendered with, which a server applies to prompts at inference.
+        metadata = getattr(self._provider, "metadata", None)
+        if callable(metadata) and (metadata := metadata()):
+            (directory / DATASET_METADATA).write_text(json.dumps(metadata, indent=2) + "\n")
         self._state.last_saved = step
         if ckpt.keep_last is not None:
             self._rotate(Path(ckpt.output_dir), ckpt.keep_last)
