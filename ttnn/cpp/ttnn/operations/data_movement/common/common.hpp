@@ -43,9 +43,9 @@ inline bool requires_unpack_to_dest(tt::tt_metal::DataType dtype) {
            dtype == tt::tt_metal::DataType::UINT32;
 }
 
-// On Wormhole, SrcA turns a BFLOAT16 NaN into inf and -0.0 into +0.0 (Blackhole is unchecked); as UInt16 the same bits
-// pass through unchanged on both. Only for compute kernels that move data without arithmetic (tilize, transpose,
-// untilize). Quasar has no UInt16 unpack.
+// On Wormhole, SrcA turns a BFLOAT16 NaN into inf and -0.0 into +0.0 (not measured on Blackhole without this change);
+// as UInt16 the same bits pass through unchanged on both. Only for compute kernels that move data without arithmetic
+// (tilize, transpose, untilize). Quasar has no UInt16 unpack.
 inline tt::DataFormat bit_exact_compute_format(tt::DataFormat fmt, tt::ARCH arch) {
     return fmt == tt::DataFormat::Float16_b && arch != tt::ARCH::QUASAR ? tt::DataFormat::UInt16 : fmt;
 }
