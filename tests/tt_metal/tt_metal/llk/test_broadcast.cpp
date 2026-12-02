@@ -909,6 +909,26 @@ TEST_F(LLKQuasarMeshDeviceSingleCardFixture, TensixComputeBinaryBroadcastQuasarD
     }
 }
 
+// 16x32 tiles unpack one face per L1 hardware tile, so llk_unpack_AB must use the operand's tile shape.
+TEST_F(LLKQuasarMeshDeviceSingleCardFixture, TensixComputeBinaryBroadcastQuasarDfbTinyTile) {
+    for (std::uint8_t op = std::uint8_t(EltwiseOp::ADD); op <= std::uint8_t(EltwiseOp::MUL); op++) {
+        for (std::uint8_t dim = std::uint8_t(BroadcastDim::ROW); dim <= std::uint8_t(BroadcastDim::SCALAR); dim++) {
+            // Fidelity phases are MUL-only on Quasar.
+            const MathFidelity math_fidelity =
+                EltwiseOp(op) == EltwiseOp::MUL ? MathFidelity::HiFi4 : MathFidelity::LoFi;
+            unit_tests::compute::broadcast::BroadcastConfig cfg = {
+                .api_convention = ApiConvention::DEFAULT,
+                .eltwise_op = EltwiseOp(op),
+                .broadcast_dim = BroadcastDim(dim),
+                .tile_shape = TileShape::TINY_TILE_16x32,
+                .math_fidelity = math_fidelity,
+            };
+            SCOPED_TRACE(eltwise_op_to_type.at(EltwiseOp(op)) + " " + broadcast_dim_to_type.at(BroadcastDim(dim)));
+            unit_tests::compute::broadcast::run_single_core_broadcast(this->device(), cfg);
+        }
+    }
+}
+
 // Blocked bcast-col SUB with SrcB reuse. All cases run back-to-back in one TEST_F.
 // Cases are ordered so the first red one localizes the bug:
 //   - ct_dim=1 carries no reuse at all, so a failure there means the srcB face traversal (the
