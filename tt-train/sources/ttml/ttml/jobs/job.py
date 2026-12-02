@@ -18,8 +18,9 @@ It holds no training loop: SFT runs ``ttml.trainers.SFTTrainer``. The job owns w
 
 Checkpoints go to ``<output_dir>/ckpt-step-<N>``: a PEFT adapter (``adapter_config.json`` +
 ``adapter_model.safetensors``) for a LoRA run, a HuggingFace model directory otherwise, a ``trainer_state.json`` with
-the step's train and validation loss, a ``dataset_metadata.json`` naming the prompt template the data was rendered
-with (when the data has one), and, with ``resume_state``, the dcp state the run resumes from.
+the step's train and validation loss and the trainer's ``metrics``, a ``dataset_metadata.json`` naming the prompt
+template the data was rendered with (when the data has one), and, with ``resume_state``, the dcp state the run
+resumes from. ``keep_last`` and ``keep_best`` rotate them.
 """
 
 from __future__ import annotations
@@ -68,23 +69,6 @@ class JobCallback(TrainerCallback):
 
     def on_train_error(self, trainer: Any, exception: BaseException) -> None:
         pass
-
-
-class _RunState(TrainerCallback):
-    """What the job's checkpoints record: the last step's train loss, the last validation and its step."""
-
-    def __init__(self) -> None:
-        self.train_loss: Optional[float] = None
-        self.eval_loss: Optional[float] = None
-        self.eval_step: Optional[int] = None
-        self.last_saved: Optional[int] = None
-
-    def on_step_end(self, trainer, step, *args, **kwargs):
-        if args:
-            self.train_loss = float(args[0])
-
-    def on_eval_end(self, trainer, step, eval_loss):
-        self.eval_loss, self.eval_step = float(eval_loss), int(step)
 
 
 def _resolve_model_dir(name: str, revision: Optional[str]) -> str:
@@ -151,7 +135,7 @@ class TrainingJob:
         self._provider: Any = None
         self._mesh_open = False
         self._trained = False
-        self._state = _RunState()
+        self._last_saved: Optional[int] = None
 
     @property
     def model(self) -> Any:
@@ -265,7 +249,7 @@ class TrainingJob:
             ),
             optimizer=optimizer,
             lr_lambda=_lr_lambda(run, self.total_steps),
-            callbacks=[self._state, *self.callbacks],
+            callbacks=list(self.callbacks),
             checkpoint_saver=self._save if ckpt else None,
             checkpoint_loader=self._load_state if ckpt else None,
         )
@@ -292,9 +276,9 @@ class TrainingJob:
             evaluated = run.eval_interval and last % run.eval_interval == 0
             if trainer.eval_dataloader is not None and run.eval_on_end and not evaluated:
                 trainer.evaluate()
-            if ckpt is not None and ckpt.save_last and self._state.last_saved != last:
+            if ckpt is not None and ckpt.save_last and self._last_saved != last:
                 path = self._save(trainer)
-                for cb in [self._state, *self.callbacks]:
+                for cb in self.callbacks:
                     cb.on_save(trainer, last, path)
         except BaseException as exception:
             self._fire("on_train_error", trainer, exception)
@@ -310,12 +294,13 @@ class TrainingJob:
         """Write ``<output_dir>/ckpt-step-<N>`` for the trainer's current step; returns it."""
         from ttml.models.hf import export_hf
         from ttml.models.peft import export_peft
-        from ttml.trainers.dcp_checkpointing import tt_metal_version
+        from ttml.trainers.dcp_checkpointing import measured_at, recorded_metrics, tt_metal_version
 
         config, ckpt = self.config, self.config.checkpoint
         step = int(trainer.step)
         directory = Path(ckpt.output_dir) / f"ckpt-step-{step}"
         fmt = self._format()
+        metrics = recorded_metrics(trainer)
         if fmt == "peft":
             if config.model.lora is None:
                 raise ValueError("checkpoint.format 'peft' needs a LoRA run (model.lora)")
@@ -336,15 +321,15 @@ class TrainingJob:
                 model=model,
                 optimizer=trainer.optimizer,
                 dataloader=trainer.train_dataloader,
-                header={"step": step, "tt_metal_version": tt_metal_version()},
+                header={"step": step, "tt_metal_version": tt_metal_version(), "metrics": metrics},
                 overwrite=True,
             )
-        evaluated = self._state.eval_step == step
         state = {
             "step": step,
             "epoch": self.epoch,
-            "train_loss": self._state.train_loss,
-            "val_loss": self._state.eval_loss if evaluated else None,
+            "train_loss": metrics.get("train_loss"),
+            "val_loss": measured_at(metrics, step, "val_loss"),  # None when this step wasn't validated
+            "metrics": metrics,
             "format": fmt,
             "base_model": ckpt.base_model_name_or_path or config.model.name,
             "tt_metal_version": tt_metal_version(),
@@ -354,9 +339,9 @@ class TrainingJob:
         metadata = getattr(self._provider, "metadata", None)
         if callable(metadata) and (metadata := metadata()):
             (directory / DATASET_METADATA).write_text(json.dumps(metadata, indent=2) + "\n")
-        self._state.last_saved = step
-        if ckpt.keep_last is not None:
-            self._rotate(Path(ckpt.output_dir), ckpt.keep_last)
+        self._last_saved = step
+        if ckpt.keep_last is not None or ckpt.keep_best is not None:
+            self._rotate()
         return str(directory)
 
     @staticmethod
@@ -368,9 +353,24 @@ class TrainingJob:
                     found.append((int(path.name[10:]), path))
         return sorted(found)
 
-    def _rotate(self, output_dir: Path, keep: int) -> None:
-        for _, path in self._checkpoints(output_dir)[:-keep]:
-            shutil.rmtree(path, ignore_errors=True)
+    def _rotate(self) -> None:
+        """Delete the checkpoints ``select_checkpoints`` doesn't keep, ranked by ``best_metric`` as each recorded it
+        at its own step."""
+        from ttml.trainers.dcp_checkpointing import measured_at, select_checkpoints
+
+        ckpt = self.config.checkpoint
+        checkpoints = self._checkpoints(Path(ckpt.output_dir))
+        entries = []
+        for step, path in checkpoints:
+            try:
+                metrics = json.loads((path / TRAINER_STATE).read_text()).get("metrics") or {}
+            except (OSError, ValueError):
+                metrics = {}
+            entries.append((step, measured_at(metrics, step, ckpt.best_metric)))
+        keep = select_checkpoints(entries, ckpt.keep_last, ckpt.keep_best, ckpt.best_mode)
+        for step, path in checkpoints:
+            if step not in keep:
+                shutil.rmtree(path, ignore_errors=True)
 
     def latest_state(self) -> Optional[str]:
         """The newest checkpoint of the configured output directory with a complete resume state, or None."""
@@ -388,7 +388,7 @@ class TrainingJob:
         model = dcp.trainable(self.built.model) if self.config.model.lora else self.built.model
         dcp.load(state, model=model, optimizer=trainer.optimizer, dataloader=trainer.train_dataloader)
         step = int(dcp.read_header(state)["step"])
-        self._state.last_saved = step
+        self._last_saved = step
         return step
 
     # ── cleanup ──

@@ -94,7 +94,8 @@ class RunSettings(_Block):
 class CheckpointSettings(_Block):
     """Checkpoints of the run, ``<output_dir>/ckpt-step-<N>``: a PEFT adapter for a LoRA run, a HuggingFace model
     directory otherwise (``format`` picks one explicitly). ``every`` saves each that many steps; ``save_last`` saves
-    the last step too. With ``resume_state`` each also holds the dcp state the run resumes from."""
+    the last step too. With ``resume_state`` each also holds the dcp state the run resumes from. ``keep_last`` and
+    ``keep_best`` rotate them."""
 
     output_dir: str = Field(min_length=1)
     every: Optional[int] = Field(default=None, gt=0)
@@ -102,6 +103,11 @@ class CheckpointSettings(_Block):
     format: Literal["auto", "peft", "hf"] = "auto"
     resume_state: bool = False
     keep_last: Optional[int] = Field(default=None, gt=0)
+    # Also keep this many with the best best_metric, measured at their own step; the newest is always kept.
+    keep_best: Optional[int] = Field(default=None, gt=0)
+    # The trainer metric that ranks them (val_loss, or one a callback sets in trainer.metrics), and which way is better.
+    best_metric: str = Field(default="val_loss", min_length=1)
+    best_mode: Literal["min", "max"] = "min"
     # The base model an adapter applies to, as adapter_config.json names it; by default model.name.
     base_model_name_or_path: Optional[str] = None
 

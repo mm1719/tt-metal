@@ -52,7 +52,10 @@ checkpoint:
   every: 10                         # and the last step (save_last)
   format: auto                      # peft for a LoRA run, hf otherwise
   resume_state: false               # also save the dcp state a run resumes from
-  keep_last: null
+  keep_last: null                   # keep the newest N
+  keep_best: null                   # and the N best by best_metric, measured at their own step
+  best_metric: val_loss             # or a metric a callback sets in trainer.metrics
+  best_mode: min                    # max when higher is better
 ```
 
 Models: Llama and Qwen3 (`config.json`'s `model_type`). LoRA targets are HF projection names. A fused ttml layer
@@ -91,11 +94,12 @@ and examples longer than `max_sequence_length` are dropped.
 |---|---|
 | `adapter_config.json`, `adapter_model.safetensors` | A LoRA run's PEFT adapter; `PeftModel.from_pretrained` loads it onto `base_model_name_or_path`. |
 | `model.safetensors` (or shards + index), `config.json`, tokenizer files | A full fine-tune, as `save_pretrained` writes it. |
-| `trainer_state.json` | The step, epoch, train loss, the step's validation loss, the tt-metal build. |
+| `trainer_state.json` | The step, epoch, train loss, the step's validation loss (null when the step wasn't validated), the trainer's `metrics`, the tt-metal build. |
 | `dataset_metadata.json` | `{"dataset_loader": "SST2" \| "Alpaca"}`: the prompt template the data was rendered with, which a server applies at inference. |
-| `state/` | With `resume_state`: the dcp state (adapters or model, optimizer, data position, generators) a run resumes from. |
+| `state/` | With `resume_state`: the dcp state (adapters or model, optimizer, data position, generators) a run resumes from; its header holds the same `metrics`. |
 
-A run whose `output_dir` holds a checkpoint with `state/` resumes from the newest one.
+A run whose `output_dir` holds a checkpoint with `state/` resumes from the newest one. `keep_last` and `keep_best`
+rotate the checkpoints after each save; the newest is always kept, so a run can resume.
 
 ## Callbacks
 

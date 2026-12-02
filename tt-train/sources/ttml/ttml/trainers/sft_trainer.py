@@ -211,6 +211,9 @@ class SFTTrainer:
         self.config = config
         self.step = 0  # 0-based; incremented after each optimizer step
         self.last_eval_loss: Optional[float] = None  # set by evaluate()
+        # The latest values a checkpoint can record: train_loss (each step), val_loss and val_step (each evaluate).
+        # Callbacks may add their own.
+        self.metrics: dict[str, Any] = {}
         if self.config.max_grad_norm > 0:
             validate_clip_grad_norm(self.model)
 
@@ -319,6 +322,7 @@ class SFTTrainer:
             profiler_marker(None, "optimizer_step_done")
 
             step_loss = float(np.mean(micro_losses))
+            self.metrics["train_loss"] = step_loss
             if cfg.log_interval > 0 and self.step % cfg.log_interval == 0:
                 bar.set_postfix({"loss": f"{step_loss:.4f}", "lr": f"{lr:.2e}"}, refresh=False)
             for cb in list(self._callbacks):
@@ -417,6 +421,7 @@ class SFTTrainer:
             raise ValueError("SFTTrainer.evaluate needs an eval_dataloader")
         val_loss = self._eval()
         self.last_eval_loss = val_loss
+        self.metrics.update(val_loss=val_loss, val_step=self.step)
         for cb in list(self._callbacks):
             cb.on_eval_end(self, self.step, val_loss)
         return val_loss

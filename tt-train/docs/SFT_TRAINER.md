@@ -108,8 +108,11 @@ SFTTrainer(
 | Method | Description |
 |--------|-------------|
 | `train()` | Run the full training loop for `config.max_steps` steps. Automatically cycles the dataloader. |
-| `evaluate()` | One pass over `eval_dataloader`: fires `on_eval_end(step, loss)` and returns the mean loss, also kept as `last_eval_loss`. The loop calls it every `eval_interval` steps; a caller that drives the trainer calls it for the loss before the first step or after the last. |
+| `evaluate()` | One pass over `eval_dataloader`: fires `on_eval_end(step, loss)` and returns the mean loss, also kept as `last_eval_loss` and in `metrics`. The loop calls it every `eval_interval` steps; a caller that drives the trainer calls it for the loss before the first step or after the last. |
 | `load_checkpoint(path)` | Restore a checkpoint through `checkpoint_loader` (or the default) and continue from its step. |
+
+`trainer.metrics` holds the latest values: `train_loss` (each step), `val_loss` and the `val_step` it was measured at
+(each `evaluate()`). A callback can add its own; checkpoints record them (see [Checkpoints](#checkpoints)).
 
 ---
 
@@ -380,6 +383,11 @@ if (latest := io.latest("runs/a")) is not None:
     trainer.load_checkpoint(latest)
 trainer.train()
 ```
+
+Each header records the step, the tt-metal build and the trainer's `metrics` (`dcp.read_header(path)["metrics"]`).
+`keep_last=N` keeps the newest N checkpoints. `keep_best=N` also keeps the N with the best `best_metric` (`val_loss`
+by default, or a metric a callback sets; `best_mode="max"` when higher is better), each measured at its own step: a
+checkpoint saved between validations doesn't rank on the previous validation's loss. The newest is always kept.
 
 To run fine-tuning from one config, with HuggingFace models, PEFT adapters and a command line, see
 [Training jobs](TRAINING_JOBS.md).
