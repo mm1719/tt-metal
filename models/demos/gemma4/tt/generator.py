@@ -1597,13 +1597,15 @@ class ChunkedPrefillPageTableGuardMixin:
                 # slot 0 legitimately starts at block id 0, and a falsy key
                 # would silently bypass the pool for that request.
                 req_key = int(pt2d[0, 0]) + 1
-        # Slot source: global_user_id (lane-sharded paths) or the per-call user_id kwarg. Batched prefill
-        # passes a list and stays on the legacy key (it requires num_cached==0, so cold-start reset isolates it).
-        _slot_src = _gid if isinstance(_gid, int) else kwargs.get("user_id")
-        if req_key is not None and isinstance(_slot_src, int):
-            # Prefix caching lets first-block ids collide across requests, so key the stash on the slot plus a
-            # per-slot generation; a start offset other than the slot's expected continuation begins a new one.
-            _slot = int(_slot_src)
+        # Tail owner: global_user_id on lane-sharded paths, else the request's own page key. The shared sequential
+        # loop's user_id is the row of a one-row page table (always 0), so keying on it hands one request's window to
+        # another. Batched prefill passes a list and stays on the legacy key (it requires num_cached==0, so
+        # cold-start reset isolates it).
+        _owner = _gid if isinstance(_gid, int) else req_key
+        if req_key is not None and (isinstance(_gid, int) or isinstance(kwargs.get("user_id"), int)):
+            # Prefix caching lets first-block ids collide across requests, so each owner keeps a generation; a
+            # start offset other than the owner's expected continuation begins a new one.
+            _slot = int(_owner)
             _start = int(num_cached_tokens or 0)
             _gens = getattr(self, "_g4_slot_tail_gen", None)
             if _gens is None:
