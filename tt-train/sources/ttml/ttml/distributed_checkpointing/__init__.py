@@ -44,7 +44,7 @@ A LoRA run saves and loads only what it trains through a view of the model (``tr
     for name, array in dcp.iter_canonical(ckpt_dir): ...
 """
 
-from ._canonical import canonical_parameters, iter_canonical, read_canonical
+from ._canonical import assign_canonical, canonical_parameters, iter_canonical, read_canonical
 from ._errors import (
     CheckpointError,
     CheckpointFatalError,
@@ -85,6 +85,7 @@ __all__ = [
     "TopologyError",
     "UnexpectedKeyError",
     "VersionError",
+    "assign_canonical",
     "canonical_parameters",
     "capture_rng",
     "find_latest",

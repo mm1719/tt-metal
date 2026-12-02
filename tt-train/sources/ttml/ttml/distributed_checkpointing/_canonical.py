@@ -81,6 +81,43 @@ def canonical_parameters(model, names: Iterable[str] | None = None) -> Iterator[
         yield live.key[len(MODEL_PREFIX) :], to_canonical(device, live.info.transform, live.info.canonical_shape)
 
 
+def from_canonical(canonical: np.ndarray, transform, global_shape) -> np.ndarray:
+    """The global device-layout array that holds ``canonical`` under ``transform``: the inverse of ``to_canonical``.
+    Rows the transform pads with (a vocab rounded up for TP) are zeros."""
+    out = np.zeros(tuple(int(n) for n in global_shape), dtype=canonical.dtype)
+    written = 0
+    for can, dev in transform.from_canonical(Box.whole(canonical.shape)):
+        out[dev.slices()] = canonical[can.slices()]
+        written += can.volume
+    if written != canonical.size:
+        raise LayoutError(
+            f"{type(transform).__name__} places {written} of the {canonical.size} elements of a canonical "
+            f"{list(canonical.shape)} array"
+        )
+    return out
+
+
+def assign_canonical(model, arrays) -> None:
+    """Write canonical ``arrays`` (``{name: array}``, names as ``model.parameters()`` gives them) into the live
+    ``model``: the inverse of ``canonical_parameters``. Each array is laid out for its parameter's parallelism (a fused
+    weight's segments interleaved per TP shard, a padded vocab with zero padding rows) and distributed as the
+    parameter is. Every array is checked before any parameter is written."""
+    live = {lt.key[len(MODEL_PREFIX) :]: lt for lt in collect_model(model) if lt.info.role == "param"}
+    if missing := sorted(set(arrays) - set(live)):
+        raise MissingKeyError(f"the model has no parameters named {missing}")
+    canonical = {}
+    for name, array in arrays.items():
+        info = live[name].info
+        array = np.asarray(array)
+        if array.size != prod(info.canonical_shape):
+            raise LayoutError(f"{name}: a {list(array.shape)} array for a canonical {list(info.canonical_shape)}")
+        canonical[name] = array.reshape(info.canonical_shape)
+    for name, array in canonical.items():
+        tensor, info = live[name].tensor, live[name].info
+        device = from_canonical(array, info.transform, info.global_shape)
+        ttml.autograd.assign_numpy(tensor, device, mapper=ttml.Sharding.from_tensor(tensor).derive_mapper())
+
+
 def _read_chunks(ckpt_dir: str, index: Index, entry: Entry) -> np.ndarray:
     """The global device-layout array of ``entry``, assembled on the host from its chunks."""
     try:
