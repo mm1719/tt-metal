@@ -2,7 +2,8 @@
 # Spell-checks the .rst docs with aspell and the repo's personal dictionary,
 # as the Merge Gate check-doc job does, on the Ubuntu 24.04 basic-dev image
 # (distro packages install only on Ubuntu). aspell is installed through the
-# cluster's apt mirror (the GitHub job runs apt-get install aspell).
+# cluster's apt mirror; aspell-en is named because the mirror install skips the
+# recommended dictionary that the GitHub runner pulls in with aspell.
 # The script needs bash, so it runs under bash until `shell: bash` is available.
 jobs:
   - id: check-doc
@@ -26,7 +27,7 @@ jobs:
             memory: 2Gi
             ephemeral-storage: 4Gi
     packages:
-      distro: [aspell]
+      distro: [aspell, aspell-en]
     steps:
       - id: spellcheck
         kind: shell
