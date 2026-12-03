@@ -168,7 +168,9 @@ void IndexedFillDeviceOperation::validate_on_program_cache_miss(
             "Eligibility requires: input_a and output in L1 with the same sharding layout, grid "
             "and shard shape; ROW_MAJOR shard orientation; even sharding; input_b INTERLEAVED or "
             "WIDTH_SHARDED matching input_a's grid and shard width; and for BLOCK_SHARDED a "
-            "rectangular shard grid with B divisible by the grid row count");
+            "rectangular shard grid with B divisible by the grid row count; and each ROW_MAJOR shard "
+            "row in bytes a multiple of the L1 alignment, and of the DRAM alignment when input_b "
+            "is in DRAM");
     }
 
     require_interleaved_if_not_sharded(

@@ -1401,3 +1401,26 @@ def test_indexed_fill_row_major_width_sharded_unaligned_shard_rows_rejected(devi
     )
     with expect_error(RuntimeError, "shard-local"):
         ttnn.indexed_fill(_batch_id(device, [3, 1]), input_a, input_b, memory_config=config)
+
+
+@pytest.mark.parametrize("shard_width", [24, 40], ids=["48B_rows", "80B_rows"])
+def test_indexed_fill_row_major_width_sharded_packed_shard_rows_dram_input_b_rejected(
+    device, shard_width, expect_error
+):
+    """A DRAM input_b cannot be read into packed rows that are not a multiple of the DRAM alignment, so the
+    combination is not eligible for the shard-local path (#68165)."""
+    cores = 2
+    B, b, H, W = 4, 2, 32, shard_width * cores
+    config = _packed_rows_config(ttnn.ShardStrategy.WIDTH, (B, 1, H, W), shard_width, cores)
+    input_a = ttnn.from_torch(
+        torch.ones(B, 1, H, W), dtype=ttnn.bfloat16, device=device, layout=ttnn.ROW_MAJOR_LAYOUT, memory_config=config
+    )
+    input_b = ttnn.from_torch(
+        torch.ones(b, 1, H, W),
+        dtype=ttnn.bfloat16,
+        device=device,
+        layout=ttnn.ROW_MAJOR_LAYOUT,
+        memory_config=ttnn.DRAM_MEMORY_CONFIG,
+    )
+    with expect_error(RuntimeError, "shard-local"):
+        ttnn.indexed_fill(_batch_id(device, [3, 1]), input_a, input_b, memory_config=config)

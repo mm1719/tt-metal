@@ -181,6 +181,12 @@ bool is_shard_local_indexed_fill(
         if (row_bytes % tt::tt_metal::hal::get_l1_alignment() != 0) {
             return false;
         }
+        // A DRAM input_b is read into the packed shard rows at an offset that is not congruent with
+        // its source address unless the row is a multiple of the DRAM alignment, which the NoC requires.
+        if (input_b_spec.memory_config().buffer_type() == tt::tt_metal::BufferType::DRAM &&
+            row_bytes % tt::tt_metal::hal::get_dram_alignment() != 0) {
+            return false;
+        }
     }
 
     if (layout == TensorMemoryLayout::BLOCK_SHARDED) {
