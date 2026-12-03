@@ -116,7 +116,11 @@ Read by the tests the runner launches, never imported by `runner/`:
 ## Fallbacks and step two
 
 - Today: daily `throttle` (`TT_MM_THROTTLE_PERF=5`), then `pin_core`; weekly and install `throttle` on a hang,
-  then `vf_sweep` on every pytest step; `throttle_hang` on `each_chip` steps.
+  then `vf_sweep` on every pytest step; `throttle_hang` on `each_chip` steps. install = weekly (a test keeps the files
+  equal). Both end with the NOC integrity steps (`nd:noc-integrity-eth`, `nd:noc-integrity-tensix`), `vf_sweep`
+  only: throttle does not slow a NOC test. In the weekly health check `vf_sweep` sweeps their ND (tensix); a hang
+  (eth; slow dispatch, so no triage) is reported as HANG, not swept. The deployment suite passes `--skip` for them:
+  it runs them itself and its `vf_sweep.py` follow-up sweeps hangs and ND.
 - `pin_core`: each failing device of the first attempt (hung, or with ND data) reruns alone via the step's `pin_id`
   with `DIDT_DEVICE_ID=<dev>`, at twice the iterations and at least the original attempt's loop time
   (`DIDT_MIN_LOOP_SECONDS`, honoured by `op_test_base.run_op_test`; read from the original log's iteration debug

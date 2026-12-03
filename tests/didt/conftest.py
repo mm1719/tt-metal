@@ -33,14 +33,21 @@ def didt_vf_sweep(request):
     if freqs:
         freqs = [int(f) for f in freqs.replace(" ", "").split(",") if f]
         iterations = 1000 if iterations is None else iterations
-        offsets = VDD_OFFSETS_MV if request.config.getoption("--enable-vdd-offsets") else [0]
-        devices = [int(d) for d in devices.replace(" ", "").split(",")] if devices else None
+        explicit = request.config.getoption("--vdd-offsets")
+        if explicit:
+            offsets = [int(o) for o in explicit.replace(" ", "").split(",") if o]
+        else:
+            offsets = VDD_OFFSETS_MV if request.config.getoption("--enable-vdd-offsets") else [0]
+        # metal device ids, or "pciN" for the chip on /dev/tenstorrent/N (OpTestBase maps it to a metal id)
+        devices = [int(d) if d.isdigit() else d for d in devices.replace(" ", "").split(",")] if devices else None
     saved = dict(OpTestBase.vf_sweep_defaults)
     OpTestBase.vf_sweep_defaults = {
         "freqs": freqs or None,
         "sweep_iterations": iterations,
         "vdd_offsets": offsets,
         "devices": devices,
+        "start_step": request.config.getoption("--vf-sweep-start-step") if freqs else 0,
+        "results_path": request.config.getoption("--vf-sweep-results") if freqs else None,
     }
     yield
     OpTestBase.vf_sweep_defaults = saved

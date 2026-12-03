@@ -217,6 +217,48 @@
         "util_throttle"
       ],
       "note": "full-grid compute at 92 % FPU with active-ETH DRAM streaming on every chip, about 4 min; checks FPU utilization and bandwidth, not outputs. Slow dispatch: fast dispatch to active ETH is unsupported, so a hang ends as the wall timeout, not triage"
+    },
+    {
+      "key": "nd:noc-integrity-eth",
+      "runner": "pytest",
+      "ids": [
+        "tests/didt/test_noc_integrity.py::test_noc_integrity[blackhole-galaxy-eth]"
+      ],
+      "opts": [
+        "--didt-workload-iterations=20",
+        "--determinism-check-interval=5",
+        "--timeout=1200"
+      ],
+      "env": {
+        "TT_METAL_SLOW_DISPATCH_MODE": "1"
+      },
+      "timeout": 2400,
+      "check": "nd_report",
+      "fallbacks": [
+        "vf_sweep"
+      ],
+      "note": "NOC data integrity on OpTestBase (replaces the deployment C++ NOC test), every Ethernet core as a source, to every Tensix core, Ethernet L1 and DRAM bank on NOC0 and NOC1; the deployment suite's settings, slow dispatch (kernels on active Ethernet cores). Deployment suite (install): skipped with --skip, since the suite runs it itself just before the DIDT step and sweeps a hang or ND with its vf_sweep.py follow-up. Weekly health check: the vf_sweep fallback sweeps ND (the tensix case's failure); a hang (the eth case's) is reported as HANG, not swept here"
+    },
+    {
+      "key": "nd:noc-integrity-tensix",
+      "runner": "pytest",
+      "ids": [
+        "tests/didt/test_noc_integrity.py::test_noc_integrity[blackhole-galaxy-tensix]"
+      ],
+      "opts": [
+        "--didt-workload-iterations=20",
+        "--determinism-check-interval=5",
+        "--timeout=1200"
+      ],
+      "env": {
+        "TT_METAL_SLOW_DISPATCH_MODE": "1"
+      },
+      "timeout": 2400,
+      "check": "nd_report",
+      "fallbacks": [
+        "vf_sweep"
+      ],
+      "note": "NOC data integrity on OpTestBase (replaces the deployment C++ NOC test), the four corner Tensix cores as sources, to every Tensix core, Ethernet L1 and DRAM bank on NOC0 and NOC1; the deployment suite's settings, slow dispatch (kernels on active Ethernet cores). Deployment suite (install): skipped with --skip, since the suite runs it itself just before the DIDT step and sweeps a hang or ND with its vf_sweep.py follow-up. Weekly health check: the vf_sweep fallback sweeps ND (the tensix case's failure); a hang (the eth case's) is reported as HANG, not swept here"
     }
   ]
 }

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import hashlib
+import json
 import os
 import time
 from collections import Counter
@@ -28,16 +29,34 @@ class OpParameter:
 class OpTestBase:
     # VF sweep settings for tests that do not pass them to the constructor. tests/didt/conftest.py fills these from
     # --didt-vf-sweep / --sweep-iterations for each test, so every didt test gets the sweep without signature changes.
-    vf_sweep_defaults = {"freqs": None, "sweep_iterations": None, "vdd_offsets": None, "devices": None}
+    # start_step / results_path: resume a sweep part-way and record its events, for the deployment suite's VF sweep
+    # follow-up (tests/tt_metal/tt_metal/deployment/vf_sweep/vf_sweep.py), which sweeps through hangs.
+    vf_sweep_defaults = {
+        "freqs": None,
+        "sweep_iterations": None,
+        "vdd_offsets": None,
+        "devices": None,
+        "start_step": 0,
+        "results_path": None,
+    }
     # On replicated inputs every device computes the same thing, so healthy devices produce bit-identical outputs and
     # a VF sweep takes each reference from the cross-device majority (_majority_reference). None derives it: True only
     # while the inputs go through this class's own ReplicateTensorToMesh path (see _outputs_identical). A subclass
     # that feeds its devices another way sets True (still replicated) or False (devices get different data).
     outputs_identical_across_devices = None
+    # reference_from_loop: take each activation's reference output from the first loop run that uses it, after the
+    # current VF point is applied (again at every sweep step; once at loop start without a sweep), instead of a separate
+    # reference phase before the loop. For self-checking tests (output_failures): their first run at a point is judged
+    # at that point, and a hang in it is a hang at that point (sweep event "first_run" marks it finished).
+    reference_from_loop = False
+    # Activation tensors cycled through determinism checks; a test whose activation is unused sets 1
+    determinism_activations = 10
     # Class-level defaults, so a subclass that does not call __init__ (the didt runner's test fakes) still runs
     vf_sweep_freqs = None
     sweep_iterations = None
     vdd_offsets = [0]
+    vf_start_step = 0
+    vf_results_path = None
 
     def __init__(
         self,
@@ -55,6 +74,8 @@ class OpTestBase:
         sweep_iterations=None,
         vdd_offsets=None,
         vf_sweep_devices=None,
+        vf_sweep_start_step=None,
+        vf_sweep_results_path=None,
     ):
         self.mesh_device = mesh_device
         # This will be removed once we rebase onto new main with the new open_mesh_device API
@@ -92,6 +113,14 @@ class OpTestBase:
             vdd_offsets = OpTestBase.vf_sweep_defaults["vdd_offsets"]
         if vf_sweep_devices is None:
             vf_sweep_devices = OpTestBase.vf_sweep_defaults.get("devices")
+        if vf_sweep_start_step is None:
+            vf_sweep_start_step = OpTestBase.vf_sweep_defaults.get("start_step") or 0
+        if vf_sweep_results_path is None:
+            vf_sweep_results_path = OpTestBase.vf_sweep_defaults.get("results_path")
+        # Resuming a sweep (after a hang) skips its first vf_start_step steps; the reference outputs are then taken at
+        # the first step that runs. Every sweep event is appended to vf_results_path as one JSON line.
+        self.vf_start_step = vf_sweep_start_step
+        self.vf_results_path = vf_sweep_results_path
         self.vf_sweep_freqs = list(vf_sweep_freqs) if vf_sweep_freqs else None
         self.sweep_iterations = sweep_iterations
         self.vdd_offsets = list(vdd_offsets) if vdd_offsets else [0]
@@ -100,6 +129,7 @@ class OpTestBase:
         # failed under.
         self.vf_devices = list(vf_sweep_devices) if vf_sweep_devices else list(self.device_ids)
         if self.vf_sweep_freqs:
+            self.vf_devices = self._resolve_vf_devices(self.vf_devices)
             unknown = sorted(set(self.vf_devices) - set(self.device_ids))
             if unknown:
                 raise ValueError(f"VF sweep devices {unknown} are not in this mesh ({sorted(self.device_ids)})")
@@ -118,10 +148,55 @@ class OpTestBase:
                     f"{interval}, so every VF sweep step is checked the same number of times"
                 )
             # One step per (clock, offset), offsets in the order given within each clock.
-            self.vf_steps = [(mhz, off) for mhz in self.vf_sweep_freqs for off in self.vdd_offsets]
+            all_steps = [(mhz, off) for mhz in self.vf_sweep_freqs for off in self.vdd_offsets]
+            if not 0 <= self.vf_start_step < len(all_steps):
+                raise ValueError(f"VF sweep start step {self.vf_start_step} is outside the {len(all_steps)} steps")
+            self.vf_steps = all_steps[self.vf_start_step :]
             self.loop_count = len(self.vf_steps) * self.sweep_iterations
 
         self._init_nd_state()
+
+    @staticmethod
+    def _resolve_vf_devices(devices):
+        """Metal device ids for --vf-sweep-devices entries: an int is a metal device id, "pciN" is the chip on
+        /dev/tenstorrent/N (how UMD names a chip in its MMIO timeout errors), mapped through the cluster descriptor."""
+        if all(isinstance(d, int) for d in devices):
+            return devices
+        from tt_py_test_utils_common.aiclk_control import metal_id_to_pci_index
+
+        pci_to_metal = {pci: metal for metal, pci in metal_id_to_pci_index().items()}
+        resolved = []
+        for d in devices:
+            if isinstance(d, int):
+                resolved.append(d)
+                continue
+            pci = int(str(d).removeprefix("pci"))
+            if pci not in pci_to_metal:
+                raise ValueError(f"VF sweep: no device on /dev/tenstorrent/{pci} ({sorted(pci_to_metal)})")
+            logger.info(f"VF sweep: /dev/tenstorrent/{pci} is device {pci_to_metal[pci]}")
+            resolved.append(pci_to_metal[pci])
+        return resolved
+
+    def _record_sweep_event(self, event, **fields):
+        """Append one sweep event to vf_results_path (if set), flushed to disk so it survives a hang or a kill."""
+        if not self.vf_results_path:
+            return
+        record = {"event": event, "time": time.time(), **fields}
+        with open(self.vf_results_path, "a") as f:
+            f.write(json.dumps(record) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    def _record_step_end(self, step):
+        self._record_sweep_event(
+            "end",
+            step=step["step"],
+            mhz=step["mhz"],
+            offset=step["offset"],
+            checks=step["checks"],
+            nd={str(d): n for d, n in zip(self.device_ids, step["nd"])},
+            vcore={str(d): v for d, v in zip(self.device_ids, step["vcore"]) if v is not None},
+        )
 
     def _init_nd_state(self):
         """Attribution and sweep state, created only where missing: run_op_test calls this too, so a subclass that
@@ -487,6 +562,19 @@ class OpTestBase:
             compute_kernel_config=self.compute_config,
         )
 
+    # Override if run_device_operation does not return a device tensor: per-device torch tensors to compare.
+    def read_outputs(self, out, pool):
+        return list(pool.map(ttnn.to_torch, ttnn.get_device_tensors(out.cpu())))
+
+    # Override together with read_outputs.
+    def release_output(self, out):
+        out.deallocate(True)
+
+    # Override to also judge each output on its own: a list with one bool per device (True = this device's output is
+    # bad), counted like a non-deterministic output. Called on the reference outputs and at every determinism check.
+    def output_failures(self, outputs):
+        return None
+
     def deallocate_activations(self):
         self.activations.deallocate(True)
 
@@ -497,6 +585,7 @@ class OpTestBase:
             from tt_py_test_utils_common.aiclk_control import AiclkController
 
             clock = AiclkController(self.vf_devices)
+            self._record_sweep_event("forced", devices=[int(d) for d in self.vf_devices])
             forced = (
                 "every device" if set(self.vf_devices) == set(self.device_ids) else f"devices {sorted(self.vf_devices)}"
             )
@@ -622,9 +711,13 @@ class OpTestBase:
             ttnn.device.synchronize_device(self.get_device(device_idx))
         if sweep_steps:
             sweep_steps[-1]["tel"] = clock.stop_step_sampling()
+            self._record_step_end(sweep_steps[-1])
         step_idx = i // self.sweep_iterations
         mhz, offset = self.vf_steps[step_idx]
-        label = f"step {step_idx + 1}/{len(self.vf_steps)} (iterations {i}-{i + self.sweep_iterations - 1})"
+        n = self.vf_start_step + step_idx  # the step's index in the whole sweep (a resumed sweep skips the first ones)
+        total = self.vf_start_step + len(self.vf_steps)
+        label = f"step {n + 1}/{total} (iterations {i}-{i + self.sweep_iterations - 1})"
+        self._record_sweep_event("start", step=n, mhz=mhz, offset=offset, total_steps=total)
         if step_idx == 0 or self.vf_steps[step_idx - 1][0] != mhz:
             base_vcore = self._set_sweep_clock(clock, mhz, label)
         if offset:
@@ -633,7 +726,17 @@ class OpTestBase:
             if clock.vdd_forced:
                 clock.release_vdd()
             vcore = base_vcore
+        if self.reference_from_loop:
+            # The next launch is the first run at this point (its reference): say what is applied before it starts
+            logger.info(
+                f"VF sweep: {label}: AICLK {mhz} MHz, VDD +{offset} mV applied on devices {sorted(self.vf_devices)}; "
+                f"first run (reference) next"
+            )
+            self._record_sweep_event("set", step=n, mhz=mhz, offset=offset, reference_from_loop=True)
+        else:
+            self._record_sweep_event("set", step=n, mhz=mhz, offset=offset)
         step = {
+            "step": n,
             "mhz": mhz,
             "offset": offset,
             "checks": 0,
@@ -660,7 +763,7 @@ class OpTestBase:
                 # If we are running determinism checks, we want to switch activation tensors
                 # every time we complete an iteration of a determinism check, to confirm that
                 # device is producing new results, and not just reusing an already existing buffer
-                num_activation_tensors = 10
+                num_activation_tensors = self.determinism_activations
 
             A = []
             for act in range(num_activation_tensors):
@@ -682,18 +785,34 @@ class OpTestBase:
 
             reference_out = None
             if self.determinism_check_enabled:
+                num_nd_outputs = [0] * num_devices
+                reference_out = [None for _ in range(num_activation_tensors)]
+                # reference_from_loop: act -> output ids whose recorded reference failed its own check; each takes
+                # its reference from its next run that passes, so a bad first run is not counted again later
+                pending_refs = {}
+            if self.determinism_check_enabled and not self.reference_from_loop:
                 if clock is not None:
                     # A chip that is non-deterministic at its default clock can also corrupt the reference, which
                     # would then fail every sweep step. Take the reference at the lowest sweep clock instead.
                     for device_idx in self.device_ids:  # the input pushes above may still be in flight
                         ttnn.device.synchronize_device(self.get_device(device_idx))
-                    self._set_sweep_clock(clock, min(self.vf_sweep_freqs), "reference outputs")
+                    # A resumed sweep (vf_start_step > 0) takes it at the first step it runs, so a point that hangs
+                    # while its reference is taken is skipped like any other. reference_start goes out first, so a
+                    # hang while setting that point or taking the reference is charged to that step.
+                    if self.vf_start_step:
+                        ref_mhz, ref_offset = self.vf_steps[0]
+                    else:
+                        ref_mhz, ref_offset = min(self.vf_sweep_freqs), 0
+                    self._record_sweep_event("reference_start", step=self.vf_start_step, mhz=ref_mhz, offset=ref_offset)
+                    ref_vcore = self._set_sweep_clock(clock, ref_mhz, "reference outputs")
+                    if ref_offset:
+                        self._set_sweep_vdd(clock, ref_vcore, ref_offset, "reference outputs")
+                    self._record_sweep_event("reference_set", step=self.vf_start_step, mhz=ref_mhz, offset=ref_offset)
+                reference_failed = set()
                 # One reference run per activation; we then cycle through them and compare output to
                 # reference_out[act]. Deallocate only for L1 due to memory constraints.
                 # For DRAM we keep all a_t[act] live; we still switch self.activations each time, so
                 # determinism checking is unchanged (different inputs, match reference per activation).
-                num_nd_outputs = [0] * num_devices
-                reference_out = [None for _ in range(num_activation_tensors)]
                 identical = self._outputs_identical()
                 derived = self.outputs_identical_across_devices is None  # not a subclass's deliberate setting
                 if clock is not None and derived and not identical and num_devices > 2:
@@ -709,16 +828,32 @@ class OpTestBase:
                             self.nd_reference_layouts[act] = self._layout_for(output)
                         except Exception as e:
                             logger.warning(f"ND layout of reference run {act} unknown: {e!r}")
-                    reference_out[act] = list(pool.map(ttnn.to_torch, ttnn.get_device_tensors(output.cpu())))
-                    output.deallocate(True)
+                    for device_idx in self.device_ids:
+                        ttnn.device.synchronize_device(self.get_device(device_idx))
+                    reference_out[act] = self.read_outputs(output, pool)
+                    self.release_output(output)
                     if clock is not None and identical and num_devices > 2:
                         for output_id in self._majority_reference(reference_out[act], act):
                             logger.warning(
                                 f"VF sweep: device {self.device_ids[output_id]} reference output {act} differs from "
                                 f"the cross-device majority; checking it against the majority's"
                             )
+                            reference_failed.add(self.device_ids[output_id])
+                    for output_id, failed in enumerate(self.output_failures(reference_out[act]) or []):
+                        if failed:
+                            logger.warning(f"Device {self.device_ids[output_id]} reference output {act} failed")
+                            num_nd_outputs[output_id] += 1
+                            reference_failed.add(self.device_ids[output_id])
                     if self.activation.mem_config.buffer_type == ttnn.BufferType.L1:
                         self.deallocate_activations()
+                if clock is not None:
+                    self._record_sweep_event(
+                        "reference",
+                        step=self.vf_start_step,
+                        mhz=ref_mhz,
+                        offset=ref_offset,
+                        failed=sorted(int(d) for d in reference_failed),
+                    )
 
             current_act_tensor = 0
             out = [None] * num_devices
@@ -738,8 +873,14 @@ class OpTestBase:
             loop_start = time.monotonic()
             i = 0
             while i < self.loop_count or time.monotonic() - loop_start < min_loop_seconds:
+                first_run = False  # the first run at this point (reference_from_loop): marked done by "first_run"
                 if clock is not None and i % self.sweep_iterations == 0:
                     step, base_vcore = self._start_sweep_step(clock, i, sweep_steps, base_vcore, num_devices)
+                    if self.reference_from_loop and reference_out is not None:
+                        # Every point takes its own references, at that point's clock and VDD
+                        reference_out = [None] * num_activation_tensors
+                        pending_refs = {}
+                    first_run = self.reference_from_loop
 
                 check_iteration = self.determinism_check_enabled and i % self.determinism_check_interval == 0
                 out = self.run_device_operation()
@@ -766,23 +907,60 @@ class OpTestBase:
                                 "signature": "unknown",
                                 "reason": f"layout lookup failed: {e!r}",
                             }
-                    outputs = list(pool.map(ttnn.to_torch, ttnn.get_device_tensors(out.cpu())))
-                    matches = list(pool.map(self._bitwise_equal, reference_out[current_act_tensor], outputs))
+                    outputs = self.read_outputs(out, pool)
                     at_clock = (
                         f" (VF sweep AICLK {step['mhz']} MHz, VDD +{step['offset']} mV)" if clock is not None else ""
                     )
-                    if clock is not None:
+                    recording = self.reference_from_loop and reference_out[current_act_tensor] is None
+                    judged = self.output_failures(outputs)
+                    bad = judged or [False] * num_devices
+                    if recording:
+                        # This run is the reference: nothing to compare it with, only its own check (output_failures)
+                        reference_out[current_act_tensor] = outputs
+                        if attribute:
+                            self.nd_reference_layouts[current_act_tensor] = check_layout
+                        if clock is not None and self._outputs_identical() and num_devices > 2:
+                            for output_id in self._majority_reference(outputs, current_act_tensor):
+                                logger.warning(
+                                    f"VF sweep: device {self.device_ids[output_id]} reference output "
+                                    f"{current_act_tensor} differs from the cross-device majority; checking it "
+                                    f"against the majority's"
+                                )
+                        logger.info(f"Reference output {current_act_tensor} taken from iteration {i}{at_clock}")
+                        matches = [True] * num_devices
+                        pending_refs[current_act_tensor] = {o for o in range(num_devices) if bad[o]}
+                    else:
+                        matches = list(pool.map(self._bitwise_equal, reference_out[current_act_tensor], outputs))
+                        for output_id in sorted(pending_refs.get(current_act_tensor, ())):
+                            matches[output_id] = True  # judged by its own check only, until it has a reference
+                            if not bad[output_id]:
+                                reference_out[current_act_tensor][output_id] = outputs[output_id]
+                                pending_refs[current_act_tensor].discard(output_id)
+                                logger.info(
+                                    f"Device {self.device_ids[output_id]} reference output {current_act_tensor} "
+                                    f"retaken from iteration {i}{at_clock}: its first one failed its own check"
+                                )
+                    # A reference run counts as a check only where the test judges each output on its own
+                    if clock is not None and not (recording and judged is None):
                         step["checks"] += 1
 
                     for output_id in range(num_devices):
                         device_idx = self.device_ids[output_id]
-                        if matches[output_id]:
+                        if matches[output_id] and not bad[output_id]:
                             logger.debug(f"Device {device_idx} PCC: 1.0")
+                        elif matches[output_id]:
+                            # Same as the reference, but the output's own check (output_failures) failed
+                            logger.warning(f"Device {device_idx} output failed its own check{at_clock}")
+                            num_nd_outputs[output_id] += 1
+                            if clock is not None:
+                                step["nd"][output_id] += 1
                         else:
                             # For determinism check, we avoid calling comp_pcc func as it is heavy and with too many operations,
                             # part of the code that replaces nans/infs with zeros starts leaking memory, even if deallocation is forced,
                             # so we call it only in case we see tensors are not equal
-                            _, pcc = comp_pcc(reference_out[current_act_tensor][output_id], outputs[output_id])
+                            _, pcc = comp_pcc(
+                                reference_out[current_act_tensor][output_id].float(), outputs[output_id].float()
+                            )
                             logger.warning(f"Device {device_idx} PCC: {pcc}{at_clock}")
                             if attribute:
                                 # Diagnostics only: a failure here must not replace the ND verdict below
@@ -809,7 +987,11 @@ class OpTestBase:
                         self.deallocate_activations()
                     self.activations = self.convert_activations_to_memory_config(a_t[current_act_tensor])
 
-                out.deallocate(True)
+                if first_run:
+                    # The first run at this point finished (launch, sync and its check): a hang before here hung in
+                    # the first run at this point, with its AICLK/VDD already applied
+                    self._record_sweep_event("first_run", step=step["step"], mhz=step["mhz"], offset=step["offset"])
+                self.release_output(out)
 
                 logger.debug(f"Iteration = {i}, done!")
                 i += 1
@@ -822,6 +1004,8 @@ class OpTestBase:
             try:
                 if sweep_steps:
                     sweep_steps[-1]["tel"] = clock.stop_step_sampling()  # the last iteration synced the devices
+                    self._record_step_end(sweep_steps[-1])
+                self._record_sweep_event("done")
                 self._sweep_summary_logged = True
                 self._log_sweep_summary(sweep_steps, clock.therm_trips())
             except Exception as e:  # diagnostics only: the ND verdict below must still be reached

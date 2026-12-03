@@ -1016,10 +1016,18 @@ def _didt_vf_sweep_freqs(value):
 
 
 def _vf_sweep_device_ids(value):
-    """--vf-sweep-devices value: comma-separated device ids."""
+    """--vf-sweep-devices value: comma-separated device ids, or pciN for the chip on /dev/tenstorrent/N."""
     ids = value.replace(" ", "").split(",")
-    if not ids or not all(d.isdigit() for d in ids):
-        raise argparse.ArgumentTypeError(f"expected comma-separated device ids such as 5,17, got {value!r}")
+    if not ids or not all(d.isdigit() or (d.startswith("pci") and d[3:].isdigit()) for d in ids):
+        raise argparse.ArgumentTypeError(f"expected comma-separated device ids such as 5,17 or pci3, got {value!r}")
+    return value
+
+
+def _vdd_offsets_mv(value):
+    """--vdd-offsets value: comma-separated mV."""
+    offsets = value.replace(" ", "").split(",")
+    if not offsets or not all(o.isdigit() for o in offsets):
+        raise argparse.ArgumentTypeError(f"expected comma-separated mV such as 0,25,50, got {value!r}")
     return value
 
 
@@ -1098,8 +1106,32 @@ def pytest_addoption(parser):
         action="store",
         default=None,
         type=_vf_sweep_device_ids,
-        help="With --didt-vf-sweep: force AICLK and VDD only on these devices (comma-separated device ids). The "
-        "workload still runs on every device, the others at the firmware's clock and voltage. Default: every device",
+        help="With --didt-vf-sweep: force AICLK and VDD only on these devices (comma-separated device ids, or pciN "
+        "for the chip on /dev/tenstorrent/N). The workload still runs on every device, the others at the firmware's "
+        "clock and voltage. Default: every device",
+    )
+    parser.addoption(
+        "--vdd-offsets",
+        action="store",
+        default=None,
+        type=_vdd_offsets_mv,
+        help="With --didt-vf-sweep: VDD offsets over the firmware's VCORE to run at every clock, in mV, comma "
+        "separated (e.g. 0,25,50); overrides --enable-vdd-offsets",
+    )
+    parser.addoption(
+        "--vf-sweep-start-step",
+        action="store",
+        type=int,
+        default=0,
+        help="With --didt-vf-sweep: skip the first N (clock, VDD offset) steps, to resume a sweep after a hang. "
+        "The reference outputs are taken at the clock and VDD of the first step that runs",
+    )
+    parser.addoption(
+        "--vf-sweep-results",
+        action="store",
+        default=None,
+        help="With --didt-vf-sweep: append one JSON line per sweep event (reference start/end, step start/end) to this "
+        "file as the sweep runs, so a driver can tell which step hung",
     )
     parser.addoption(
         "--grid-size",
