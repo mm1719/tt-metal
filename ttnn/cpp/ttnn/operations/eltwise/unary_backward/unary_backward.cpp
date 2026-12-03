@@ -2161,34 +2161,63 @@ std::vector<Tensor> repeat_bw(
     const std::optional<MemoryConfig>& output_mem_config) {
     std::vector<Tensor> grad_tensor;
 
-    auto shape_wh = input.padded_shape();
-    TT_FATAL(shape_wh[0] == 1, "Input shape[0] must be 1 but got {}", shape_wh[0]);
-    // With no memory config the sum follows the input's: the grad's config was built for the larger grad shape and may
-    // not fit the result (a width-sharded grad fails).
-    const auto sum_output_mem_config = output_mem_config.value_or(input.memory_config());
-    // input.padded_shape()[0]
-    // If repeat shape has 0's, it returns zeros of given input
+    const auto input_shape = input.logical_shape();
+    TT_FATAL(input_shape[0] == 1, "Input shape[0] must be 1 but got {}", input_shape[0]);
+    // With no memory config the result follows the input's: the grad's config was built for the larger grad shape and
+    // may not fit the reduced result (a width-sharded grad fails).
+    const auto out_mem_config = output_mem_config.value_or(input.memory_config());
+    // A 0 in the repeat shape yields zeros of the input's shape.
     if (shape[0] == 0 || shape[1] == 0 || shape[2] == 0 || shape[3] == 0) {
         Tensor zero_tensor = ttnn::zeros_like(input, input.dtype(), input.layout(), std::nullopt, output_mem_config);
         grad_tensor.emplace_back(zero_tensor);
         return grad_tensor;
     }
-    // The gradient has the input's dtype.
-    const auto sum_to_input = [&](int dim) {
-        Tensor result = ttnn::sum(grad, dim, /*keepdim=*/true, sum_output_mem_config);
-        return result.dtype() == input.dtype() ? result
-                                               : ttnn::typecast(result, input.dtype(), sum_output_mem_config);
+    // repeat tiles the axis in shape[dim] blocks of the input's extent, so the gradient sums those blocks and
+    // keeps the input's extent; with extent 1 the block sum is the whole-axis reduction (one higher-precision op).
+    const auto block_sum = [&](int dim) {
+        const uint32_t repeats = shape[dim];
+        const uint32_t extent = input_shape[dim];
+        Tensor result;
+        if (extent == 1) {
+            result = ttnn::sum(grad, dim, /*keepdim=*/true, out_mem_config);
+        } else {
+            const auto grad_shape = grad.logical_shape();
+            const auto step = ttsl::SmallVector<std::uint32_t>({1, 1, 1, 1});
+            for (uint32_t block = 0; block < repeats; ++block) {
+                ttsl::SmallVector<std::uint32_t> start = {0, 0, 0, 0};
+                ttsl::SmallVector<std::uint32_t> end = {grad_shape[0], grad_shape[1], grad_shape[2], grad_shape[3]};
+                start[dim] = block * extent;
+                end[dim] = (block + 1) * extent;
+                Tensor slice = ttnn::slice(grad, start, end, step, out_mem_config);
+                result = block == 0 ? slice : ttnn::add(result, slice, std::nullopt, out_mem_config);
+            }
+        }
+        return result.dtype() == input.dtype() ? result : ttnn::typecast(result, input.dtype(), out_mem_config);
     };
     if (shape[0] > 1) {
         TT_FATAL(shape[1] == 1 && shape[2] == 1 && shape[3] == 1, "repeat[1], [2], [3] should be 1");
-        grad_tensor.emplace_back(sum_to_input(0));
+        grad_tensor.emplace_back(block_sum(0));
         return grad_tensor;
     }
     if (shape[1] > 1) {
         TT_FATAL(shape[0] == 1 && shape[2] == 1 && shape[3] == 1, "repeat[0], [2], [3] should be 1");
-        grad_tensor.emplace_back(sum_to_input(1));
+        grad_tensor.emplace_back(block_sum(1));
         return grad_tensor;
     }
+    if (shape[2] > 1) {
+        TT_FATAL(shape[0] == 1 && shape[1] == 1 && shape[3] == 1, "repeat[0], [1], [3] should be 1");
+        grad_tensor.emplace_back(block_sum(2));
+        return grad_tensor;
+    }
+    if (shape[3] > 1) {
+        TT_FATAL(shape[0] == 1 && shape[1] == 1 && shape[2] == 1, "repeat[0], [1], [2] should be 1");
+        grad_tensor.emplace_back(block_sum(3));
+        return grad_tensor;
+    }
+    // No repeat: the gradient already has the input's shape; honor the requested memory config and dtype.
+    Tensor result = grad.memory_config() == out_mem_config ? grad : ttnn::to_memory_config(grad, out_mem_config);
+    grad_tensor.emplace_back(
+        result.dtype() == input.dtype() ? result : ttnn::typecast(result, input.dtype(), out_mem_config));
     return grad_tensor;
 }
 
