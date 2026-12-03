@@ -1,0 +1,32 @@
+---
+# Spell-checks the .rst docs with aspell and the repo's personal dictionary,
+# as the Merge Gate check-doc job does. aspell is installed through the
+# cluster's apt mirror (the GitHub job runs apt-get install aspell).
+# The script needs bash, so it runs under bash until `shell: bash` is available.
+jobs:
+  - id: check-doc
+    name: Check docs spelling
+    description: Spell-check docs/source/**/*.rst with aspell
+    timeout: 10m
+    runs-on:
+      kubernetes:
+        os: linux
+        arch: amd64
+        image: docker.io/library/python:3.10-bookworm@sha256:f72a86806f92fe13a49f49aeca1db0b19ea5cf4a0470b842a01b0e14314945b8
+        resources:
+          requests:
+            cpu: '2'
+            memory: 2Gi
+            ephemeral-storage: 4Gi
+          limits:
+            cpu: '2'
+            memory: 2Gi
+            ephemeral-storage: 4Gi
+    packages:
+      distro: [aspell]
+    steps:
+      - id: spellcheck
+        kind: shell
+        shell:
+          run:
+            - TT_METAL_HOME="$(pwd)" bash docs/spellcheck.sh
