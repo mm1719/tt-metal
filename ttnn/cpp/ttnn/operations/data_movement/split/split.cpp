@@ -209,7 +209,12 @@ std::vector<ttnn::Tensor> split(
             }
             if (chunk_padded.has_value()) {
                 auto synth = ttnn::operations::data_movement::transpose::generate_transpose_shard_spec(
-                    input_tensor, *chunk_padded, mc.memory_layout());
+                    input_tensor,
+                    *chunk_padded,
+                    mc.memory_layout(),
+                    std::nullopt,
+                    ttnn::operations::data_movement::transpose::OutputTiling::Default,
+                    mc.buffer_type());
                 return MemoryConfig(mc.memory_layout(), mc.buffer_type(), synth);
             }
             log_warning(tt::LogOp, "ttnn.split: cannot synthesize shard_spec for sharded MC; downgrading to DRAM.");

@@ -144,8 +144,7 @@ ShardSpec generate_transpose_shard_spec(
     OutputTiling output_tiling,
     BufferType buffer_type) {
     auto* device = input_tensor.device();
-    const CoreCoord grid_size =
-        buffer_type == BufferType::DRAM ? device->dram_grid_size() : device->compute_with_storage_grid_size();
+    const CoreCoord grid_size = ttnn::operations::data_movement::common::shard_synthesis_grid(device, buffer_type);
     // Default preserves pre-existing tile-aligned synth; only RowMajor unlocks RM synth.
     const bool is_tile = output_tiling != OutputTiling::RowMajor;
     auto spec = ttnn::operations::data_movement::common::synthesize_output_shard_spec(

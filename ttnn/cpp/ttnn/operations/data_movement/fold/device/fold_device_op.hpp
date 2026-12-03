@@ -32,7 +32,11 @@ bool is_fast_path_input(const Tensor& t);
 // full compute grid): H/W → num_cores_to_corerangeset over used cores; B → rectangular CoreRange.
 // Shared by compute_output_specs and derive_effective_override_memory_config.
 tt::tt_metal::ShardSpec synthesize_fold_output_shard_spec(
-    const Tensor& input_tensor, tt::tt_metal::TensorMemoryLayout layout, uint32_t rows, uint32_t cols);
+    const Tensor& input_tensor,
+    tt::tt_metal::TensorMemoryLayout layout,
+    uint32_t rows,
+    uint32_t cols,
+    tt::tt_metal::BufferType buffer_type = tt::tt_metal::BufferType::L1);
 
 struct Fold {
     struct operation_attributes_t {

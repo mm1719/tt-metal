@@ -13,7 +13,14 @@
 #include "ttnn/tensor/tensor.hpp"
 #include "ttnn/tensor/types.hpp"
 
+namespace tt::tt_metal {
+class IDevice;
+}
+
 namespace ttnn::operations::data_movement::common {
+
+// DRAM-sharded specs must live on DRAM-bank cores, not compute cores; L1 uses the compute grid.
+tt::tt_metal::CoreCoord shard_synthesis_grid(const tt::tt_metal::IDevice* device, tt::tt_metal::BufferType buffer_type);
 
 // `is_tile`: drives alignment (32 TILE, 1 RM) + non-sharded-axis round_up; reflect the *output* layout.
 struct SynthesizeOutputShardSpecOpts {

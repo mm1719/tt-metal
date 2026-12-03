@@ -216,7 +216,12 @@ GatherDeviceOperation::spec_return_value_t GatherDeviceOperation::compute_output
                 orientation_hint = index.shard_spec()->orientation;
             }
             derived = ttnn::operations::data_movement::transpose::generate_transpose_shard_spec(
-                tensor_args.input_tensor, output_shape, output_mem_config.memory_layout(), orientation_hint);
+                tensor_args.input_tensor,
+                output_shape,
+                output_mem_config.memory_layout(),
+                orientation_hint,
+                ttnn::operations::data_movement::transpose::OutputTiling::Default,
+                output_mem_config.buffer_type());
         }
         output_mem_config = MemoryConfig(output_mem_config.memory_layout(), output_mem_config.buffer_type(), derived);
     }

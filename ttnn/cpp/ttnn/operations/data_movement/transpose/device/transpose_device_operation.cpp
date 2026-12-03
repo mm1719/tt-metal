@@ -281,7 +281,12 @@ MemoryConfig derive_effective_output_memory_config(
     // Device-op fallback: use tile-inflated synth so the downstream interleaved factory sees a
     // tensor-width-divisor shard (RM synth can produce a shard_w that doesn't divide tensor_w).
     auto shard_spec = generate_transpose_shard_spec(
-        input_tensor, output_padded_shape, synthesis_memory_layout, synthesis_orientation_hint, OutputTiling::Default);
+        input_tensor,
+        output_padded_shape,
+        synthesis_memory_layout,
+        synthesis_orientation_hint,
+        OutputTiling::Default,
+        output_mem_config.buffer_type());
     if (preserve_nd_provenance) {
         const auto original_strategy = output_mem_config.nd_shard_spec()->shard_distribution_strategy;
         auto rewrapped_config = MemoryConfig(

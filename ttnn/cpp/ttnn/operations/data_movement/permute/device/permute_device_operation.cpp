@@ -161,7 +161,12 @@ PermuteDeviceOperation::spec_return_value_t PermuteDeviceOperation::compute_outp
         if (!derived) {
             // Generate a fresh shard spec for the permuted shape.
             auto shard_spec = transpose::generate_transpose_shard_spec(
-                input_tensor, output_padded_shape, output_mem_config.memory_layout());
+                input_tensor,
+                output_padded_shape,
+                output_mem_config.memory_layout(),
+                std::nullopt,
+                transpose::OutputTiling::Default,
+                output_mem_config.buffer_type());
             output_mem_config =
                 MemoryConfig(output_mem_config.memory_layout(), output_mem_config.buffer_type(), shard_spec);
         }

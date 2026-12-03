@@ -311,7 +311,8 @@ ttnn::Tensor transpose_impl(
                 output_padded_shape,
                 resolved_mc->memory_layout(),
                 input_orientation_hint,
-                input_tensor.layout() == Layout::TILE ? OutputTiling::Tile : OutputTiling::RowMajor);
+                input_tensor.layout() == Layout::TILE ? OutputTiling::Tile : OutputTiling::RowMajor,
+                resolved_mc->buffer_type());
             auto new_mc =
                 tt::tt_metal::MemoryConfig(resolved_mc->memory_layout(), resolved_mc->buffer_type(), std::move(spec));
             copy_experimental_allocation_flags(*resolved_mc, new_mc);

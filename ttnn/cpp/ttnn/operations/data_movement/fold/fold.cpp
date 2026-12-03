@@ -413,7 +413,7 @@ MemoryConfig derive_effective_override_memory_config(
     return MemoryConfig(
         layout,
         override_memory_config.buffer_type(),
-        synthesize_fold_output_shard_spec(input_tensor, layout, rows, cols));
+        synthesize_fold_output_shard_spec(input_tensor, layout, rows, cols, override_memory_config.buffer_type()));
 }
 
 }  // namespace ttnn::operations::data_movement

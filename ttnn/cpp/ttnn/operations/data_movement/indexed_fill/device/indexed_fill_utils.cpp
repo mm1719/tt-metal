@@ -290,10 +290,11 @@ tt::tt_metal::ShardSpec generate_output_shard_spec(
     const Tensor& input_tensor,
     const ttnn::Shape& padded_out_shape,
     tt::tt_metal::TensorMemoryLayout memory_layout,
+    tt::tt_metal::BufferType buffer_type,
     bool is_tile) {
     // IndexedFill: forced ROW_MAJOR — no input-orientation inheritance path (unlike Transpose/Repeat/Fold).
     return common::synthesize_output_shard_spec(
-        input_tensor.device()->compute_with_storage_grid_size(),
+        common::shard_synthesis_grid(input_tensor.device(), buffer_type),
         padded_out_shape,
         memory_layout,
         {.is_tile = is_tile,
@@ -327,6 +328,7 @@ tt::tt_metal::MemoryConfig resolve_output_memory_config(
                   input_tensor_a,
                   padded_out_shape,
                   output_mem_config.memory_layout(),
+                  output_mem_config.buffer_type(),
                   input_tensor_a.layout() == tt::tt_metal::Layout::TILE);
 
     return tt::tt_metal::MemoryConfig(output_mem_config.memory_layout(), output_mem_config.buffer_type(), derived_spec);

@@ -297,7 +297,12 @@ ttnn::Tensor slice(
                     ttnn::MemoryConfig(resolved_mc.memory_layout(), resolved_mc.buffer_type(), in_mc.shard_spec());
             } else {
                 auto spec = operations::data_movement::transpose::generate_transpose_shard_spec(
-                    source, source.padded_shape(), resolved_mc.memory_layout());
+                    source,
+                    source.padded_shape(),
+                    resolved_mc.memory_layout(),
+                    std::nullopt,
+                    operations::data_movement::transpose::OutputTiling::Default,
+                    resolved_mc.buffer_type());
                 resolved_mc = ttnn::MemoryConfig(resolved_mc.memory_layout(), resolved_mc.buffer_type(), spec);
             }
         }

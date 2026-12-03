@@ -378,7 +378,12 @@ SliceDeviceOperation::spec_return_value_t SliceDeviceOperation::compute_output_s
         }
         if (!derived.has_value()) {
             derived = ttnn::operations::data_movement::transpose::generate_transpose_shard_spec(
-                input_tensor, output_tensor_shape, output_mem_config.memory_layout());
+                input_tensor,
+                output_tensor_shape,
+                output_mem_config.memory_layout(),
+                std::nullopt,
+                ttnn::operations::data_movement::transpose::OutputTiling::Default,
+                output_mem_config.buffer_type());
         }
         output_mem_config =
             tt::tt_metal::MemoryConfig(output_mem_config.memory_layout(), output_mem_config.buffer_type(), derived);
